@@ -243,6 +243,7 @@ async function load(kind,box){
 // ---------- Map ----------
 let noteT;const note=(s,ms=6000)=>{clearTimeout(noteT);$('note').textContent=s||'';$('note').hidden=!s;if(s&&ms)noteT=setTimeout(()=>note(''),ms)};
 const EMPTY={type:'FeatureCollection',features:[]};
+const PHOTO='https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
 let map,mapReady=false;
 const BLANK={version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':'#e6ede0'}}]};
 function setupLayers(){
@@ -250,7 +251,7 @@ function setupLayers(){
  map.addSource('ways',{type:'geojson',data:EMPTY,attribution:'Trails: © OpenStreetMap contributors'});map.addSource('route',{type:'geojson',data:EMPTY});
  const usgs=(svc,rule)=>`https://${svc}/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=jpg&compressionQuality=65&f=image&renderingRule=`+encodeURIComponent(JSON.stringify({rasterFunction:rule}));
  // satellite = quick ready-made tiles first, then sharp close-ups on top; both are kept on the phone
- for(const[id,url,size,max,min,a]of[['sat','https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',256,16,0,'Photos: USGS, USDA'],
+ for(const[id,url,size,max,min,a]of[['sat',PHOTO,256,16,0,'Photos: USGS, USDA'],
   ['close',usgs('imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus','NaturalColor'),512,17,15.6,''],['ground',usgs('elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation','Hillshade Gray'),512,17,0,'Ground: USGS 3DEP']]){
   map.addSource(id,{type:'raster',tiles:['keep://'+url],tileSize:size,maxzoom:max,...(a?{attribution:a}:{})});map.addLayer({id,type:'raster',source:id,minzoom:min,layout:{visibility:'none'},paint:{'raster-fade-duration':150}},before)}
  map.addLayer({id:'veil',type:'background',layout:{visibility:'none'},paint:{'background-color':'#060d0a','background-opacity':.76}},before);
@@ -413,6 +414,7 @@ async function step(){if(!nav||!route||nav.wait)return;const a=along(me);
  const off=route.off-nav.i;if(route.escape){$('s1').textContent=off>30?far(off):'Clear';$('s1l').textContent=off>30?'until no cars':'cars not allowed';if(off<=0&&route.off>30&&!nav.clear){nav.clear=1;note('Off the road. The car cannot follow here, but a person on foot could. Keep going.',8000);say('You are off the road. Keep going.')}}
  $('s2').textContent=far(route.total-nav.i);
  if(route.total-nav.i<18&&route.mode==='hide'){if(!nav.done){nav.done=1;arrive()}}else if(route.total-nav.i<18){$('turnDist').textContent='You made it';$('turnText').textContent=route.title;if(!nav.done){nav.done=1;say('You made it.')}}
+ if(!sim&&(!nav.ph||dist(nav.ph,me)>700)){nav.ph=me;loadAhead(me)}
  if(follow&&map)map.easeTo({center:me,zoom:Math.max(16.4,Math.min(18,map.getZoom())),bearing:heading,pitch:50,padding:{top:innerWidth<760?160:0,bottom:0},duration:sim?120:900,easing:x=>x})}
 function arrive(){$('turnDist').textContent='You are here';$('turnText').textContent='Stay quiet';if('speechSynthesis'in window)speechSynthesis.cancel();view('hid');note('')}
 function preview(){const r=route;sim={at:0,back:me,wasManual:manual,f:0,t:performance.now()};startNav();note('Preview. This is not your real position.',0);rideSim()}
@@ -439,7 +441,7 @@ async function search(q){note('Searching…',0);try{const u=new URLSearchParams(
 // ---------- Secret trails: look, then draw or ride them ----------
 let always=mem('sat')==='on',base=always?'sat':'map',hunting=false,draft=null,rec=false;
 const TIP={sat:'Look for thin light lines through the trees. Pink dashes are gaps the map knows about.',ground:'This laser scan strips the trees away. Old paths show as thin, smooth lines. Straight deep ones are often ditches.',map:'Pink dashes are possible openings. Nobody has checked them.'};
-function setView(v){base=v;$('bSat').setAttribute('aria-pressed',v==='sat');if(mapReady){map.setPaintProperty('veil','background-opacity',v==='map'?.87:.68);map.setLayoutProperty('sat','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('close','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('ground','visibility',v==='ground'?'visible':'none');applyNight()}
+function setView(v){base=v;$('bSat').setAttribute('aria-pressed',v==='sat');if(mapReady){map.setPaintProperty('veil','background-opacity',v==='map'?.87:.68);map.setLayoutProperty('sat','visibility',v==='sat'?'visible':'none');if(v==='sat')loadAhead(map.getCenter().toArray());map.setLayoutProperty('close','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('ground','visibility',v==='ground'?'visible':'none');applyNight()}
  for(const[id,x]of[['vSat','sat'],['vGround','ground'],['vMap','map']])$(id).setAttribute('aria-pressed',x===v);$('huntTip').textContent=TIP[v];sizeSheet()}
 async function loadMaybe(){if(!hunting||!map)return;if(map.getZoom()<12){note('Zoom in to see possible openings.');return}const c=map.getCenter().toArray(),b=boxAround(c,3000);if(cellsOf('maybe',b).some(x=>!have.maybe.has(x))){note('Looking for openings…',0);note(await tryNeed('maybe',b)?'':BLOCKED(),9000)}}
 function hunt(v){hunting=v;setFollow(false);if(v){$('key').hidden=true;$('bKey').setAttribute('aria-pressed',false);view('hunt');setView('sat');if(map&&map.getZoom()<15)map.easeTo({zoom:15.5});else loadMaybe()}else{setView(always?'sat':'map');view('home')}}
@@ -489,15 +491,25 @@ $('share').onclick=async()=>{if(!me||sim){note('Your real GPS spot is needed fir
 let kept=0;const shelf=()=>window.caches?caches.open('te-photos').catch(()=>null):null;
 async function keepTile(q,stop){const url=q.url.slice(7),c=await shelf(),old=c&&await c.match(url).catch(()=>null);if(old)return{data:await old.arrayBuffer()};
  const res=await fetch(url,{signal:stop.signal});if(!res.ok)throw Error('photo '+res.status);const copy=res.clone(),data=await res.arrayBuffer();
- if(c&&/^image/.test(copy.headers.get('content-type')||''))c.put(url,copy).then(async()=>{if(++kept%40===1){const k=await c.keys();if(k.length>800)for(const x of k.slice(0,k.length-700))c.delete(x)}}).catch(()=>{});
+ if(c&&/^image/.test(copy.headers.get('content-type')||''))c.put(url,copy).then(async()=>{if(++kept%40===1){const k=await c.keys();if(k.length>2500)for(const x of k.slice(0,k.length-2200))c.delete(x)}}).catch(()=>{});
  return{data}}
+
+// load ahead: every zoom level around a spot, nearest first, once the photos on screen are done
+let aheadRun=0;const gotTile=new Set;
+function aheadList(c){const out=[];for(const[z,m]of[[11,16000],[12,12000],[13,8000],[14,5000],[15,3000],[16,1900]]){const n=2**z,X=l=>(l+180)/360*n,Y=l=>(1-Math.asinh(Math.tan(l*rad))/Math.PI)/2*n,b=boxAround(c,m),cx=X(c[0]),cy=Y(c[1]);
+  for(let x=Math.floor(X(b[0]));x<=X(b[2]);x++)for(let y=Math.floor(Y(b[3]));y<=Y(b[1]);y++)out.push({u:PHOTO.replace('{z}',z).replace('{y}',y).replace('{x}',x),d:Math.hypot(x+.5-cx,y+.5-cy)})}
+ return out.filter(t=>!gotTile.has(t.u)).sort((a,b)=>a.d-b.d).map(t=>t.u)}
+async function loadAhead(c){if(base!=='sat'||!mapReady||!window.caches||navigator.connection?.saveData)return;const run=++aheadRun;
+ await new Promise(ok=>{const t=setTimeout(ok,4000);map.once('idle',()=>{clearTimeout(t);ok()})});if(run!==aheadRun)return;
+ const list=aheadList(c);let fails=0;const work=async()=>{while(list.length&&run===aheadRun&&base==='sat'&&fails<5){const u=list.shift();try{await keepTile({url:'keep://'+u},{});gotTile.add(u)}catch{fails++}}};
+ await Promise.all(Array.from({length:8},work))}
 
 // ---------- Start ----------
 if(!window.maplibregl)note(BLOCKED(),0);else try{
  let c=HOME,z=12;try{const s=JSON.parse(mem('view'));if(s){c=s.c;z=s.z}}catch{}
- maplibregl.addProtocol('keep',keepTile);map=new maplibregl.Map({container:'map',style:BLANK,center:c,zoom:z,maxPitch:60,attributionControl:{compact:true}});window.__map=map;
+ maplibregl.addProtocol('keep',keepTile);maplibregl.setMaxParallelImageRequests?.(32);map=new maplibregl.Map({container:'map',style:BLANK,center:c,zoom:z,maxPitch:60,maxTileCacheSize:400,attributionControl:{compact:true}});window.__map=map;
  fetch(STYLE).then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>{note(BLOCKED(),12000);return BLANK}).then(s=>{map.once('styledata',()=>{});map.setStyle(s,{diff:false});const wait=()=>map.isStyleLoaded()||map.getStyle()?.layers?.length?setupLayers():setTimeout(wait,60);map.once('style.load',()=>wait())});
- map.on('moveend',()=>{if(nav)return;const c=map.getCenter();mem('view',JSON.stringify({c:[c.lng,c.lat],z:map.getZoom()}));fillView();loadMaybe()});
+ map.on('moveend',()=>{if(nav)return;const c=map.getCenter();mem('view',JSON.stringify({c:[c.lng,c.lat],z:map.getZoom()}));fillView();loadMaybe();loadAhead([c.lng,c.lat])});
  map.on('load',fillView);map.on('dragstart',()=>setFollow(false));
  map.on('click',e=>{if(nav||!mapReady||rec)return;if(draft){draft.push(e.lngLat.toArray());drawDraft();return}const r=9,hit=map.queryRenderedFeatures([[e.point.x-r,e.point.y-r],[e.point.x+r,e.point.y+r]],{layers:['w-mine','w-forest','w-paved','w-maybe','w-nobike','w-walk','w-hard','w-open'].filter(l=>map.getLayer(l))});
   const w=hit.length&&ways.get(hit[0].properties.id);openPlace(e.lngLat.toArray(),w?w.t.name||KIND[useKind(w)].label:'This spot',w?describe(w):'Ride here, or use it as your start point.',w?.k==='mine'?w.id:null)});
