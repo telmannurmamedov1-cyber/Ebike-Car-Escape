@@ -86,6 +86,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
     <div class="key" id="key"><h2>Map key</h2><div id="keyRows"></div><p>Tap a line to hide or show it.</p></div>
     <div class="side">
       <button id="bKey" aria-label="Map key" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h5M4 12h5M4 18h5M13 6h7M13 12h7M13 18h7"/></svg></button>
+      <button id="bSat" aria-label="Satellite view" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12.500l9 5 9-5M3 17l9 5 9-5"/></svg></button>
       <button id="bLoc" aria-label="Find me" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
       <button id="bVoice" aria-label="Voice directions" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/></svg></button>
     </div>
@@ -108,7 +109,10 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
       <div class="row" id="navRow2" hidden><button id="toPeople">Go to people</button><button id="share">Share my spot</button><button id="stop">End</button></div></div>
     <div id="hunt" hidden><h2>Find secret trails</h2><p id="huntTip"></p>
       <div class="row"><button id="vSat">Satellite</button><button id="vGround">Bare ground</button><button id="vMap">Map</button></div>
-      <div class="row"><button class="main" id="drawOn">Draw a trail</button><button id="recOn">Record my ride</button><button id="huntOff">Done</button></div></div>
+      <div class="row"><button class="main" id="drawOn">Draw a trail</button><button id="recOn">Record my ride</button></div>
+      <div class="row"><button id="savedOn">My trails</button><button id="huntOff">Done</button></div></div>
+    <div id="saved" hidden><h2>My trails</h2><p id="savedInfo"></p><ul class="list" id="savedList"></ul>
+      <div class="row"><button class="main" id="backup">Back up</button><button id="restore">Restore</button><button id="savedX">Back</button></div><input type="file" id="restoreFile" hidden></div>
     <div id="draw" hidden><h2 id="dTitle"></h2><p id="dInfo"></p>
       <input id="dName" maxlength="40" placeholder="Name it (optional)" aria-label="Trail name" autocomplete="off" style="width:100%;height:46px;border:0;border-radius:12px;padding:0 14px;margin-top:10px;font-size:16px;color:#10231c;background:#fff">
       <div class="row"><button class="main" id="dSave">Save trail</button><button id="dUndo">Undo</button><button id="dX">Cancel</button></div></div>
@@ -318,7 +322,7 @@ function makeRoute(G,seg,title){const pts=[seg[0].a],cum=[0],kinds=[],steps=[];l
 let goal;function goalPin(){goal?.remove();goal=null;if(!route||!map||!route.mode)return;const el=document.createElement('div');el.style.cssText='width:40px;height:40px;border-radius:50%;background:#0f3226;border:3px solid #fff;display:grid;place-items:center;color:#fff';el.innerHTML=route.mode==='hide'?'<svg class="i" viewBox="0 0 24 24"><path d="M12 2 6 11h3l-4 6h6v5h2v-5h6l-4-6h3z"/></svg>':'<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 2.500-6 6-6s6 2 6 6M16 5.500a3 3 0 0 1 0 5M18 14.500c2 .8 3 2.700 3 5.500"/></svg>';goal=new maplibregl.Marker({element:el}).setLngLat(route.goal).addTo(map)}
 function drawRoute(){if(!route)goalPin();if(!mapReady)return;const f=[];if(route){let i=0;while(i<route.kinds.length){let j=i;while(j<route.kinds.length&&route.kinds[j]===route.kinds[i])j++;f.push({type:'Feature',properties:{c:KIND[route.kinds[i]].color},geometry:{type:'LineString',coordinates:route.pts.slice(i,j+1)}});i=j}}
  map.getSource('route').setData({type:'FeatureCollection',features:f})}
-const view=id=>{for(const x of['home','place','plan','hid','hunt','draw'])$(x).hidden=x!==id;sizeSheet()};
+const view=id=>{for(const x of['home','place','plan','hid','hunt','draw','saved'])$(x).hidden=x!==id;sizeSheet()};
 const sizeSheet=()=>requestAnimationFrame(()=>document.documentElement.style.setProperty('--sheet',$('sheet').offsetHeight+'px'));
 function showPlan(){const r=route;view('plan');$('rName').textContent=r.title;$('rInfo').textContent=r.info||'';
  $('bar').replaceChildren(...['hard','open','walk','paved','forest','mine'].filter(k=>r.by[k]).map(k=>{const e=document.createElement('div');e.style.cssText=`width:${100*r.by[k]/r.total}%;background:${KIND[k].color}`;e.title=KIND[k].label;return e}));
@@ -398,12 +402,12 @@ async function search(q){note('Searching…',0);try{const u=new URLSearchParams(
   const x=r[0],p=[+x.lon,+x.lat];note('');follow=false;map?.flyTo({center:p,zoom:14.2});openPlace(p,x.name||q,x.display_name.split(',').slice(1,4).join(',').trim())}catch{note(BLOCKED(),9000)}}
 
 // ---------- Secret trails: look, then draw or ride them ----------
-let base='map',hunting=false,draft=null,rec=false;
+let always=mem('sat')==='on',base=always?'sat':'map',hunting=false,draft=null,rec=false;
 const TIP={sat:'Look for thin light lines through the trees. Pink dashes are gaps the map knows about.',ground:'This laser scan strips the trees away. Old paths show as thin, smooth lines. Straight deep ones are often ditches.',map:'Pink dashes are possible openings. Nobody has checked them.'};
-function setView(v){base=v;if(mapReady){map.setLayoutProperty('sat','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('ground','visibility',v==='ground'?'visible':'none')}
+function setView(v){base=v;$('bSat').setAttribute('aria-pressed',v==='sat');if(mapReady){map.setLayoutProperty('sat','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('ground','visibility',v==='ground'?'visible':'none')}
  for(const[id,x]of[['vSat','sat'],['vGround','ground'],['vMap','map']])$(id).setAttribute('aria-pressed',x===v);$('huntTip').textContent=TIP[v];sizeSheet()}
 async function loadMaybe(){if(!hunting||!map)return;if(map.getZoom()<12){note('Zoom in to see possible openings.');return}const c=map.getCenter().toArray(),b=boxAround(c,3000);if(cellsOf('maybe',b).some(x=>!have.maybe.has(x))){note('Looking for openings…',0);note(await tryNeed('maybe',b)?'':BLOCKED(),9000)}}
-function hunt(v){hunting=v;setFollow(false);if(v){$('key').hidden=true;$('bKey').setAttribute('aria-pressed',false);view('hunt');setView('sat');if(map&&map.getZoom()<15)map.easeTo({zoom:15.5});else loadMaybe()}else{setView('map');view('home')}}
+function hunt(v){hunting=v;setFollow(false);if(v){$('key').hidden=true;$('bKey').setAttribute('aria-pressed',false);view('hunt');setView('sat');if(map&&map.getZoom()<15)map.easeTo({zoom:15.5});else loadMaybe()}else{setView(always?'sat':'map');view('home')}}
 function drawDraft(){const n=draft?.length||0,len=n>1?draft.reduce((a,p,i)=>i?a+dist(draft[i-1],p):0,0):0;if(mapReady)map.getSource('draft').setData({type:'FeatureCollection',features:n?[...(n>1?[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:draft}}]:[]),...(rec?[]:draft.map(p=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates:p}})))]:[]});
  $('dInfo').textContent=(rec?'Ride the trail and keep this screen open. ':'Tap along the trail. Start on a road or trail you know so routes can reach it. ')+(n>1?far(len)+' so far.':'');$('dSave').disabled=n<2;sizeSheet()}
 function startDraft(r){draft=[];rec=r;$('dTitle').textContent=r?'Recording your ride':'Draw a trail';$('dUndo').hidden=r;$('dName').value='';view('draw');drawDraft();if(r){awake(true);setFollow(true);if(me&&!manual)draft.push(me)}}
@@ -412,17 +416,26 @@ const readMine=()=>{try{return JSON.parse(mem('mine'))||[]}catch{return[]}};
 const addMine=m=>ways.set(m.id,{id:m.id,k:'mine',t:{name:m.name,highway:'path'},one:0,n:m.g.map((_,i)=>m.id+'-'+i),g:m.g});
 const keepMine=l=>{try{localStorage.setItem('te-mine',JSON.stringify(l));return true}catch{return false}};
 readMine().forEach(addMine);
+const keepSafe=()=>{try{navigator.storage?.persist?.()}catch{}};if(readMine().length)keepSafe();
+function showSaved(){const l=readMine();$('savedInfo').textContent=l.length?'Saved on this phone, even after you close the app. Back them up in case you delete it.':'No saved trails yet. Draw one or record a ride.';$('backup').disabled=!l.length;
+ $('savedList').replaceChildren(...l.map(m=>{const li=document.createElement('li'),b=document.createElement('button'),i=document.createElement('i'),t=document.createElement('span'),d=document.createElement('b');i.style.background=KIND.mine.color;t.textContent=m.name;d.textContent=far(m.g.reduce((a,p,k)=>k?a+dist(m.g[k-1],p):0,0));b.append(i,t,d);b.onclick=()=>{const w=ways.get(m.id),c=m.g[m.g.length>>1];setFollow(false);map?.flyTo({center:c,zoom:15.5});openPlace(c,m.name,w?describe(w):'',m.id)};li.append(b);return li}));view('saved')}
+async function backup(){const text=JSON.stringify({app:'trail-escape',trails:readMine()}),f=new File([text],'my-secret-trails.txt',{type:'text/plain'});
+ try{if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f]});else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)}note('Keep that file private. It shows where your trails are.',8000)}catch(e){if(e.name!=='AbortError')note('The backup did not work. Try again.')}}
+async function restore(file){try{const d=JSON.parse(await file.text()),ok=(d.trails||[]).filter(m=>/^my\d+$/.test(m.id)&&Array.isArray(m.g)&&m.g.length>1&&m.g.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90)).map(m=>({id:m.id,name:String(m.name||'Secret trail').slice(0,40),g:m.g}));
+  if(d.app!=='trail-escape'||!ok.length)throw 0;const old=readMine(),has=new Set(old.map(m=>m.id)),add=ok.filter(m=>!has.has(m.id));if(!keepMine([...old,...add])){note('This browser would not save them.');return}add.forEach(addMine);keepSafe();draw();showSaved();note(add.length?`Restored ${add.length} trail${add.length>1?'s':''}.`:'You already have all of those trails.')}catch{note('That is not a Trail Escape backup file.')}}
 
 // ---------- Buttons ----------
+$('savedOn').onclick=showSaved;$('savedX').onclick=()=>view('hunt');$('backup').onclick=backup;$('restore').onclick=()=>$('restoreFile').click();$('restoreFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)restore(f)};
 $('huntOn').onclick=()=>hunt(true);$('huntOff').onclick=()=>hunt(false);$('vSat').onclick=()=>setView('sat');$('vGround').onclick=()=>setView('ground');$('vMap').onclick=()=>setView('map');
 $('drawOn').onclick=()=>startDraft(false);$('recOn').onclick=async()=>{manual=false;try{await gps();startDraft(true)}catch(e){note(gpsWhy(e),12000)}};
 $('dUndo').onclick=()=>{draft.pop();drawDraft()};$('dX').onclick=endDraft;
-$('dSave').onclick=()=>{const m={id:'my'+Date.now(),name:$('dName').value.trim()||'Secret trail',g:draft.map(p=>p.map(v=>+v.toFixed(6)))};addMine(m);const ok=keepMine([...readMine(),m]);endDraft();draw();note(ok?'Saved on this phone. Escape routes can use it now.':'This browser would not save it. It will be gone when you close the app.',8000)};
+$('dSave').onclick=()=>{const m={id:'my'+Date.now(),name:$('dName').value.trim()||'Secret trail',g:draft.map(p=>p.map(v=>+v.toFixed(6)))};addMine(m);const ok=keepMine([...readMine(),m]);keepSafe();endDraft();draw();note(ok?'Saved on this phone. Escape routes can use it now.':'This browser would not save it. It will be gone when you close the app.',8000)};
 $('pDel').onclick=()=>{ways.delete(place.id);keepMine(readMine().filter(m=>m.id!==place.id));closePlace();draw();note('Trail deleted.')};
 $('keyRows').replaceChildren(...Object.entries(KIND).map(([k,v])=>{const b=document.createElement('button');b.setAttribute('aria-pressed',!hidden.has(k));b.innerHTML=`<svg viewBox="0 0 30 12"><path d="M1 6h28" stroke="${v.color}" stroke-width="5" ${v.dash?'stroke-dasharray="6 4"':'stroke-linecap="round"'}/></svg>`;b.append(v.label);b.onclick=()=>{hidden.has(k)?hidden.delete(k):hidden.add(k);b.setAttribute('aria-pressed',!hidden.has(k));mem('hide',[...hidden].join(','));applyHidden()};return b}));
 $('chips').replaceChildren(...PLACES.map(n=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>search(n);return b}));
 $('search').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q){$('q').blur();search(q)}};
 $('bKey').onclick=()=>{const h=$('key').hidden=!$('key').hidden;$('bKey').setAttribute('aria-pressed',!h)};
+$('bSat').onclick=()=>{always=base!=='sat';mem('sat',always?'on':'off');setView(always?'sat':'map');note(always?'Satellite view stays on until you turn it off.':'Back to the normal map.',3500)};
 $('bVoice').setAttribute('aria-pressed',voice);$('bVoice').onclick=()=>{voice=!voice;mem('voice',voice?'on':'off');$('bVoice').setAttribute('aria-pressed',voice);if(!voice&&'speechSynthesis'in window)speechSynthesis.cancel()};
 const setFollow=v=>{follow=v;$('bLoc').setAttribute('aria-pressed',v)};
 $('bLoc').onclick=async()=>{if(nav){setFollow(true);step();return}manual=false;try{const p=await gps();setFollow(true);map?.flyTo({center:p,zoom:15})}catch(e){note(gpsWhy(e),12000)}};
