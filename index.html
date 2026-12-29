@@ -74,7 +74,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .list button{display:flex;width:100%;gap:12px;align-items:center;background:none;color:#fff;text-align:left;min-height:52px;border-bottom:1px solid var(--line)}
 .list i{width:8px;height:32px;border-radius:4px;flex:none}
 .list span{flex:1;font-weight:700}.list small{display:block;color:var(--soft);font-weight:500;font-size:14px}
-.me{width:34px;height:34px}
+.me{width:34px;height:34px}.me svg{display:block;overflow:visible}.me .beam{display:none}.me.aim .beam{display:block}
 .maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right{bottom:var(--sheet,130px)!important}
 /* night mode: nothing on screen brighter than it has to be */
 .night{--paper:#17221d;--ink:#b4c6bd;--pine:#0a1410;--pine2:#17251f;--line:#24352d;--soft:#83988d;--go:#c2410c;background:#0a120e;color-scheme:dark}
@@ -289,8 +289,21 @@ const BLOCKED=()=>navigator.onLine===false?'No internet. Areas you already opene
 
 // ---------- GPS ----------
 let me=null,manual=false,heading=0,speed=0,meMark,watch=null,follow=false,gotFix=[];
-function showMe(){if(!me||!map)return;if(!meMark){const el=document.createElement('div');el.className='me';el.innerHTML='<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#ff5a1f" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';meMark=new maplibregl.Marker({element:el,rotationAlignment:'map',pitchAlignment:'map'}).setLngLat(me).addTo(map)}
- meMark.setLngLat(me).setRotation(heading)}
+function showMe(){if(!me||!map)return;if(!meMark){const el=document.createElement('div');el.className='me';el.innerHTML='<svg viewBox="0 0 34 34"><path class="beam" d="M17 17 0-17a38 38 0 0 1 34 0z" fill="#ff5a1f" fill-opacity=".38"/><circle cx="17" cy="17" r="15" fill="#ff5a1f" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';meMark=new maplibregl.Marker({element:el,rotationAlignment:'map',pitchAlignment:'map'}).setLngLat(me).addTo(map)}
+ meMark.setLngLat(me);aim()}
+// compass: the icon points where the phone points; without one it points the way you are moving
+let facing=null,facingAt=0,compassOn=false,aimT=0;
+const looking=()=>!sim&&facing!=null&&Date.now()-facingAt<4000?facing:null;
+function aim(){if(!meMark)return;const f=looking();meMark.setRotation(f??heading);meMark.getElement().classList.toggle('aim',f!=null)}
+function onCompass(e){let h=e.webkitCompassHeading;if(h!=null){if(e.webkitCompassAccuracy<0)return}else if(e.absolute&&e.alpha!=null)h=360-e.alpha;else return;
+ if(!Number.isFinite(h))return;h=(h+(screen.orientation?.angle??window.orientation??0)+720)%360;const old=looking();
+ facing=old==null?h:(old+turnOf(old,h)*.3+360)%360;facingAt=Date.now();if(!aimT)aimT=requestAnimationFrame(()=>{aimT=0;aim()})}
+function listen(){if(compassOn)return;compassOn=true;addEventListener('deviceorientation',onCompass);addEventListener('deviceorientationabsolute',onCompass);setInterval(aim,2000)}
+let asked=false;function askCompass(){if(compassOn||asked)return;asked=true;const D=window.DeviceOrientationEvent;if(!D)return;if(!D.requestPermission)return listen();
+ D.requestPermission().then(a=>{if(a==='granted')listen();else note('Compass is off, so the icon points the way you are moving. To change that, close the app, open it again and tap Allow.',9000)}).catch(()=>{asked=false})}
+// iPhone only lets a tap ask for the compass. Never ask on the escape buttons: no pop-ups in the way of those
+addEventListener('click',e=>{if(!nav&&!e.target.closest?.('#escape,#miniGo,#people,#block,#toPeople,#start'))askCompass()},true);
+if(window.DeviceOrientationEvent&&!DeviceOrientationEvent.requestPermission)listen();
 function moved(p,h,s,acc){if(me&&!manual){const d=dist(me,p);if(h==null||isNaN(h)){if(d>4)h=bearing(me,p)}}
  me=p;manual=false;if(h!=null&&!isNaN(h))heading=h;speed=s||0;showMe();if(nav)step();else{if(follow)map.easeTo({center:me,duration:600});if(rec&&(!draft.length||dist(draft[draft.length-1],me)>6)){draft.push(me);drawDraft()}prepare()}}
 let prepAt,prepping=false;async function prepare(){if(!me||rec||prepping||prepAt&&dist(prepAt,me)<500)return;prepping=true;const p=me,b=boxAround(p,1500);const ok=await tryNeed('net',b)&&await tryNeed('cover',b);prepping=false;if(ok){prepAt=p;$('ready').textContent='Hideouts ready around you, even without signal'}else{prepAt=null;$('ready').textContent='Hideouts not loaded here yet'}sizeSheet()}
@@ -415,7 +428,7 @@ async function step(){if(!nav||!route||nav.wait)return;const a=along(me);
  $('s2').textContent=far(route.total-nav.i);
  if(route.total-nav.i<18&&route.mode==='hide'){if(!nav.done){nav.done=1;arrive()}}else if(route.total-nav.i<18){$('turnDist').textContent='You made it';$('turnText').textContent=route.title;if(!nav.done){nav.done=1;say('You made it.')}}
  if(!sim&&(!nav.ph||dist(nav.ph,me)>700)){nav.ph=me;loadAhead(me)}
- if(follow&&map)map.easeTo({center:me,zoom:Math.max(16.4,Math.min(18,map.getZoom())),bearing:heading,pitch:50,padding:{top:innerWidth<760?160:0,bottom:0},duration:sim?120:900,easing:x=>x})}
+ if(follow&&map)map.easeTo({center:me,zoom:Math.max(16.4,Math.min(18,map.getZoom())),bearing:speed>1.5?heading:looking()??heading,pitch:50,padding:{top:innerWidth<760?160:0,bottom:0},duration:sim?120:900,easing:x=>x})}
 function arrive(){$('turnDist').textContent='You are here';$('turnText').textContent='Stay quiet';if('speechSynthesis'in window)speechSynthesis.cancel();view('hid');note('')}
 function preview(){const r=route;sim={at:0,back:me,wasManual:manual,f:0,t:performance.now()};startNav();note('Preview. This is not your real position.',0);rideSim()}
 function rideSim(){sim.t=performance.now();
