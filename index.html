@@ -70,6 +70,18 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .list span{flex:1;font-weight:700}.list small{display:block;color:var(--soft);font-weight:500;font-size:14px}
 .me{width:34px;height:34px}
 .maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right{bottom:var(--sheet,130px)!important}
+/* night mode: nothing on screen brighter than it has to be */
+.night{--paper:#17221d;--ink:#b4c6bd;--pine:#0a1410;--pine2:#17251f;--line:#24352d;--soft:#83988d;--go:#c2410c;background:#0a120e;color-scheme:dark}
+.night .turn,.night .sheet,.night .list button,.night .row button,.night .row a,.night .stats b{color:#c3d3ca}
+.night .turn.warn{background:#7d1f1b}
+.night .go,.night .row .main{color:#120500}
+.night .side [aria-pressed=true],.night .row [aria-pressed=true]:not(.main){background:#4d6a5c;color:#06100b}
+.night .key p{color:#83988d}
+.night .note{background:#22322a;color:#c3d3ca}
+.night #dName{background:#17251f!important;color:#c3d3ca!important}
+.night .me,.night .maplibregl-marker{filter:brightness(.7)}
+.night .maplibregl-ctrl-attrib{background:#17221d!important;color:#83988d}.night .maplibregl-ctrl-attrib a{color:#83988d}
+.night .maplibregl-ctrl-attrib-button{filter:invert(.6)}
 @media(min-width:760px){.ui{width:420px}.key{width:210px}.sheet{margin:0;border-radius:22px;margin-bottom:12px}
 .maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right{bottom:0!important}}
 </style>
@@ -87,6 +99,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
     <div class="side">
       <button id="bKey" aria-label="Map key" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h5M4 12h5M4 18h5M13 6h7M13 12h7M13 18h7"/></svg></button>
       <button id="bSat" aria-label="Satellite view" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12.500l9 5 9-5M3 17l9 5 9-5"/></svg></button>
+      <button id="bNight" aria-label="Night mode" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></svg></button>
       <button id="bLoc" aria-label="Find me" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
       <button id="bVoice" aria-label="Voice directions" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/></svg></button>
     </div>
@@ -229,6 +242,7 @@ function setupLayers(){
  const usgs=(svc,rule)=>`https://${svc}/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=jpgpng&f=image&renderingRule=`+encodeURIComponent(JSON.stringify({rasterFunction:rule}));
  for(const[id,url,a]of[['sat',usgs('imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus','NaturalColor'),'Photos: USGS, USDA'],['ground',usgs('elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation','Hillshade Gray'),'Ground: USGS 3DEP']]){
   map.addSource(id,{type:'raster',tiles:[url],tileSize:512,maxzoom:18,attribution:a});map.addLayer({id,type:'raster',source:id,layout:{visibility:'none'}},before)}
+ map.addLayer({id:'veil',type:'background',layout:{visibility:'none'},paint:{'background-color':'#060d0a','background-opacity':.76}},before);
  map.addSource('draft',{type:'geojson',data:EMPTY});
  const line=(id,k,w,o={},min=0)=>map.addLayer({id,type:'line',source:'ways',minzoom:min,filter:['==',['get','k'],k],layout:{'line-cap':o.dash?'butt':'round','line-join':'round'},paint:{'line-color':o.color||KIND[k].color,'line-width':w,'line-opacity':o.op||1,...(o.dash?{'line-dasharray':o.dash}:{})}},before);
  line('w-open','open',z(.5,5),{op:.75},13.2);line('w-hard','hard',z(1,7),{op:.85},11);
@@ -241,8 +255,16 @@ function setupLayers(){
  map.addLayer({id:'r-core',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':['get','c'],'line-width':z(4,8)}});
  if(S.glyphs)map.addLayer({id:'w-name',type:'symbol',source:'ways',minzoom:12.5,filter:['all',['in',['get','k'],['literal',['forest','paved','mine']]],['!=',['get','n'],'']],layout:{'symbol-placement':'line','text-field':['get','n'],'text-font':['Noto Sans Bold'],'text-size':13},paint:{'text-color':['match',['get','k'],'forest','#0b5a22','#0a4a8c'],'text-halo-color':'#fff','text-halo-width':2}});
  map.addLayer({id:'draft-l',type:'line',source:'draft',filter:['==',['geometry-type'],'LineString'],paint:{'line-color':'#0aa5a0','line-width':6}});map.addLayer({id:'draft-p',type:'circle',source:'draft',filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':7,'circle-color':'#fff','circle-stroke-color':'#0aa5a0','circle-stroke-width':3}});
- mapReady=true;setView(base);applyHidden();draw();drawRoute()}
+ mapReady=true;setView(base);applyNight();applyHidden();draw();drawRoute()}
 const applyHidden=()=>{if(mapReady)for(const k of Object.keys(KIND))for(const l of['w-'+k,'w-'+k+'-c'])if(map.getLayer(l))map.setLayoutProperty(l,'visibility',hidden.has(k)?'none':'visible')};
+// night: a dark sheet over the map and photos, light labels, no white edges
+let night=mem('night')==='on';const dayPaint=new Map;
+function applyNight(){document.documentElement.classList.toggle('night',night);document.querySelector('meta[name=theme-color]').content=night?'#0a1410':'#0f3226';$('bNight').setAttribute('aria-pressed',night);if(!mapReady)return;
+ const set=(l,k,v)=>{const id=l+'|'+k;if(!dayPaint.has(id))dayPaint.set(id,map.getPaintProperty(l,k));map.setPaintProperty(l,k,night?v:dayPaint.get(id))};
+ map.setLayoutProperty('veil','visibility',night?'visible':'none');
+ for(const l of map.getStyle().layers)if(l.type==='symbol'){set(l.id,'text-color',l.id==='w-name'?['match',['get','k'],'forest','#6fce8a','mine','#5fd0cc','#7fb2ea']:'#8ea297');set(l.id,'text-halo-color','#060d0a');set(l.id,'icon-opacity',.45)}
+ for(const l of['w-paved-c','w-forest-c','w-mine-c','r-white'])set(l,'line-color',l==='r-white'?'#c3d3ca':'#060d0a');
+ for(const l of['w-open','w-hard','w-walk','w-nobike','w-maybe'])set(l,'line-opacity',.6)}
 let drawT;function draw(){clearTimeout(drawT);drawT=setTimeout(()=>{if(!mapReady)return;const f=[];for(const w of ways.values()){const k=useKind(w);if(k==='noroute')continue;f.push({type:'Feature',properties:{k,id:w.id,n:w.t.name||''},geometry:{type:'LineString',coordinates:w.g}})}
  map.getSource('ways').setData({type:'FeatureCollection',features:f});if(!$('list').hidden)drawList()},60)}
 let busy=0;
@@ -404,7 +426,7 @@ async function search(q){note('Searching…',0);try{const u=new URLSearchParams(
 // ---------- Secret trails: look, then draw or ride them ----------
 let always=mem('sat')==='on',base=always?'sat':'map',hunting=false,draft=null,rec=false;
 const TIP={sat:'Look for thin light lines through the trees. Pink dashes are gaps the map knows about.',ground:'This laser scan strips the trees away. Old paths show as thin, smooth lines. Straight deep ones are often ditches.',map:'Pink dashes are possible openings. Nobody has checked them.'};
-function setView(v){base=v;$('bSat').setAttribute('aria-pressed',v==='sat');if(mapReady){map.setLayoutProperty('sat','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('ground','visibility',v==='ground'?'visible':'none')}
+function setView(v){base=v;$('bSat').setAttribute('aria-pressed',v==='sat');if(mapReady){map.setPaintProperty('veil','background-opacity',v==='map'?.87:.68);map.setLayoutProperty('sat','visibility',v==='sat'?'visible':'none');map.setLayoutProperty('ground','visibility',v==='ground'?'visible':'none')}
  for(const[id,x]of[['vSat','sat'],['vGround','ground'],['vMap','map']])$(id).setAttribute('aria-pressed',x===v);$('huntTip').textContent=TIP[v];sizeSheet()}
 async function loadMaybe(){if(!hunting||!map)return;if(map.getZoom()<12){note('Zoom in to see possible openings.');return}const c=map.getCenter().toArray(),b=boxAround(c,3000);if(cellsOf('maybe',b).some(x=>!have.maybe.has(x))){note('Looking for openings…',0);note(await tryNeed('maybe',b)?'':BLOCKED(),9000)}}
 function hunt(v){hunting=v;setFollow(false);if(v){$('key').hidden=true;$('bKey').setAttribute('aria-pressed',false);view('hunt');setView('sat');if(map&&map.getZoom()<15)map.easeTo({zoom:15.5});else loadMaybe()}else{setView(always?'sat':'map');view('home')}}
@@ -435,6 +457,7 @@ $('keyRows').replaceChildren(...Object.entries(KIND).map(([k,v])=>{const b=docum
 $('chips').replaceChildren(...PLACES.map(n=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>search(n);return b}));
 $('search').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q){$('q').blur();search(q)}};
 $('bKey').onclick=()=>{const h=$('key').hidden=!$('key').hidden;$('bKey').setAttribute('aria-pressed',!h)};
+$('bNight').onclick=()=>{night=!night;mem('night',night?'on':'off');applyNight();note(night?'Night mode on. Turn your phone brightness down too.':'Night mode off.',3500)};applyNight();
 $('bSat').onclick=()=>{always=base!=='sat';mem('sat',always?'on':'off');setView(always?'sat':'map');note(always?'Satellite view stays on until you turn it off.':'Back to the normal map.',3500)};
 $('bVoice').setAttribute('aria-pressed',voice);$('bVoice').onclick=()=>{voice=!voice;mem('voice',voice?'on':'off');$('bVoice').setAttribute('aria-pressed',voice);if(!voice&&'speechSynthesis'in window)speechSynthesis.cancel()};
 const setFollow=v=>{follow=v;$('bLoc').setAttribute('aria-pressed',v)};
